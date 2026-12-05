@@ -407,7 +407,7 @@ public:
   }
 
   InlineVec(size_type n, const T& val) noexcept(meta::nothrow_copy_constructible<T>) :
-      _size(n >= capacity() ? capacity() - 1 : n) {
+      _size(n > capacity() ? capacity() : n) {
     for (size_type i = 0; i < _size; ++i) {
       _construct(i, val);
     }
@@ -435,6 +435,10 @@ public:
     for (size_type i = 0; i < other.size(); ++i) {
       _construct(i, ::ntf::move(other[i]));
     }
+    if constexpr (!meta::trivially_destructible<T>) {
+      other._destroy_range(other.begin(), other.end());
+    }
+    other._size = 0;
   }
 
   ~InlineVec()
@@ -469,7 +473,7 @@ public:
     return *this;
   }
 
-  InlineVec& operator=(InlineVec&& other) {
+  InlineVec& operator=(InlineVec&& other) noexcept(meta::nothrow_move_constructible<T>) {
     if (this == &other) {
       return *this;
     }
@@ -530,10 +534,10 @@ public:
     if (empty()) {
       return;
     }
+    --_size;
     if constexpr (!meta::trivially_destructible<T>) {
       (_ptr() + _size)->~T();
     }
-    _size--;
   }
 
   void clear() {
@@ -558,10 +562,11 @@ public:
       }
       _size = n;
     } else {
-      n = n >= capacity() ? capacity() - 1 : n;
+      n = n > capacity() ? capacity() : n;
       for (size_t i = _size; i < n; ++i) {
         _construct(i, val);
       }
+      _size = n;
     }
   }
 
@@ -576,10 +581,11 @@ public:
       }
       _size = n;
     } else {
-      n = n >= capacity() ? capacity() - 1 : n;
+      n = n > capacity() ? capacity() : n;
       for (size_t i = _size; i < n; ++i) {
         _construct(i);
       }
+      _size = n;
     }
   }
 

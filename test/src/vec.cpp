@@ -695,3 +695,90 @@ TEST_CASE("Vec Span interoperability", "[vec/Vec]") {
   Span<const int> const_sp = vec;
   CHECK(const_sp[1] == 99);
 }
+
+TEST_CASE("InlineVec non trivial lifetime tracking", "[vec/InlineVec]") {
+  LifetimeThing::reset();
+
+  {
+    InlineVec<LifetimeThing, 8> vec;
+    vec.emplace_back(1);
+    vec.emplace_back(2);
+    vec.emplace_back(3);
+    CHECK(vec.size() == 3);
+    CHECK(LifetimeThing::constructions == 3);
+
+    vec.pop_back();
+    CHECK(vec.size() == 2);
+    CHECK(vec.back().value == 2);
+
+    InlineVec<LifetimeThing, 8> copy_vec(vec);
+    CHECK(copy_vec.size() == 2);
+    CHECK(copy_vec[0].value == 1);
+    CHECK(copy_vec[1].value == 2);
+
+    InlineVec<LifetimeThing, 8> moved_vec(std::move(copy_vec));
+    CHECK(moved_vec.size() == 2);
+    CHECK(copy_vec.empty());
+    CHECK(moved_vec[0].value == 1);
+    CHECK(moved_vec[1].value == 2);
+
+    InlineVec<LifetimeThing, 8> assigned_vec;
+    assigned_vec.emplace_back(99);
+    assigned_vec = std::move(moved_vec);
+    CHECK(assigned_vec.size() == 2);
+    CHECK(moved_vec.empty());
+    CHECK(assigned_vec[0].value == 1);
+    CHECK(assigned_vec[1].value == 2);
+
+    assigned_vec.resize(4, LifetimeThing{7});
+    CHECK(assigned_vec.size() == 4);
+    CHECK(assigned_vec[2].value == 7);
+    CHECK(assigned_vec[3].value == 7);
+
+    assigned_vec.resize(1);
+    CHECK(assigned_vec.size() == 1);
+    CHECK(assigned_vec[0].value == 1);
+  }
+
+  CHECK(LifetimeThing::constructions + LifetimeThing::copies + LifetimeThing::moves ==
+        LifetimeThing::destructions);
+}
+
+TEST_CASE("InlineVec move-only and std::string support", "[vec/InlineVec]") {
+  struct MoveOnly {
+    int value = 0;
+    bool moved_from = false;
+
+    explicit MoveOnly(int v) : value(v) {}
+    MoveOnly(const MoveOnly&) = delete;
+    MoveOnly& operator=(const MoveOnly&) = delete;
+    MoveOnly(MoveOnly&& other) noexcept : value(other.value) { other.moved_from = true; }
+    MoveOnly& operator=(MoveOnly&& other) noexcept {
+      if (this != &other) {
+        value = other.value;
+        other.moved_from = true;
+      }
+      return *this;
+    }
+  };
+
+  InlineVec<MoveOnly, 4> a;
+  a.emplace_back(10);
+  a.emplace_back(20);
+  CHECK(a.size() == 2);
+
+  InlineVec<MoveOnly, 4> b(std::move(a));
+  CHECK(a.empty());
+  REQUIRE(b.size() == 2);
+  CHECK(b[0].value == 10);
+  CHECK(b[1].value == 20);
+
+  InlineVec<std::string, 4> s;
+  s.push_back("hello_long_string_to_force_heap_allocation");
+  s.push_back("world_long_string_to_force_heap_allocation");
+  s.pop_back();
+  REQUIRE(s.size() == 1);
+  CHECK(s.back() == "hello_long_string_to_force_heap_allocation");
+  s.clear();
+  CHECK(s.empty());
+}
